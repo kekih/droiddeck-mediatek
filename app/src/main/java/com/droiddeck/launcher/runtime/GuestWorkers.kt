@@ -697,10 +697,23 @@ object GuestWorkers {
         }, "guest-worker-warm").apply { isDaemon = true; start() }
     }
 
-    /** A game is about to start: [LAUNCH_WORKERS] bound ahead, back to [WARM_WORKERS] once it is up. */
+    private fun launchWorkersFor(context: Context): Int {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            ?: return LAUNCH_WORKERS
+        val info = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return when {
+            info.totalMem <= 6L shl 30 -> 4
+            info.totalMem <= (8L shl 30) + (512L shl 20) -> 6
+            else -> LAUNCH_WORKERS
+        }
+    }
+
+    /** A game is about to start: up to [LAUNCH_WORKERS] bound ahead (scaled by RAM), back to [WARM_WORKERS] once it is up. */
     fun expectLaunch(context: Context) {
         val app = context.applicationContext
-        val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = LAUNCH_WORKERS } }
+        val launchTarget = launchWorkersFor(app)
+        val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = launchTarget } }
         if (!raised) return
         launchUntil = android.os.SystemClock.elapsedRealtime() + LAUNCH_MS
         val launch = launches.incrementAndGet()
@@ -713,7 +726,7 @@ object GuestWorkers {
             }
             if (launches.get() != launch) return@Thread
             val extra = synchronized(slots) {
-                if (warmTarget != LAUNCH_WORKERS) emptyList()
+                if (warmTarget != launchTarget) emptyList()
                 else {
                     warmTarget = WARM_WORKERS
                     List((warm.size - WARM_WORKERS).coerceAtLeast(0)) { warm.removeLast() }

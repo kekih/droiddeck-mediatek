@@ -813,7 +813,7 @@ if [ -z "${DD_INSIDE:-}" ]; then
   if [ "$dd_refresh" -gt 0 ]; then
     args+=(-r "$dd_refresh")
     if [ "${DD_VENUS:-0}" = 1 ]; then
-      unset GAMESCOPE_NESTED_REFRESH_FOLLOWS_HOST
+      export GAMESCOPE_NESTED_REFRESH_FOLLOWS_HOST=0
     else
       export GAMESCOPE_NESTED_REFRESH_FOLLOWS_HOST=1
     fi
@@ -1916,7 +1916,7 @@ case $mode in
       # a game loading beside it, Android's low-memory killer took the whole session down.
       if [ -z "${DD_VKBRIDGE_CEF_GPU:-}" ]; then
         _dd_mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)
-        if [ "${_dd_mem_kb:-0}" -gt 0 ] && [ "$_dd_mem_kb" -lt 4194304 ]; then
+        if [ "${_dd_mem_kb:-0}" -gt 0 ] && [ "$_dd_mem_kb" -lt 8388608 ]; then
           DD_VKBRIDGE_CEF_GPU=0
           echo "== steam: $((_dd_mem_kb / 1024)) MB of RAM: the browser UI draws in software to leave games the memory"
         fi
@@ -1940,6 +1940,10 @@ case $mode in
       DD_WEBHELPER_ARGS=$(dd_webhelper_layout)
       export DD_WEBHELPER_ARGS
       echo "== steam: web helper process layout: $DD_WEBHELPER_ARGS (Mali bridge)"
+    fi
+    if [ "${DD_VENUS:-0}" = 1 ] && [ "${DD_STEAM_VENUS_SOFTWARE_CEF:-0}" = 1 ]; then
+      _dd_cef=(-cef-disable-gpu -cef-disable-gpu-compositing)
+      echo "== steam: browser UI in software (Mali Venus)"
     fi
     if [ "${DD_STEAM_UI:-}" != desktop ]; then
       if [ "$steam_x64" = 0 ] || [ "${DD_X64_DECK:-1}" != 0 ]; then

@@ -3454,7 +3454,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val on = SessionState.hdrCapable && SessionPrefs.hdr(this, mode)
             SessionState.hdr = on
             WaylandCompositor.nativeSetHdrOutput(on)
-            WaylandCompositor.nativeSetZeroCopy(on || SessionPrefs.zeroCopy(this, mode) && composedOutputFree())
+            val allowZeroCopy = !com.droiddeck.launcher.session.VenusComponent.wanted(this)
+            WaylandCompositor.nativeSetZeroCopy(on || allowZeroCopy && SessionPrefs.zeroCopy(this, mode) && composedOutputFree())
             Log.i(TAG, "hdr: " + (if (on) "on" else "off") + " for this $mode session")
         }
         com.droiddeck.launcher.gpu.DriverSetupLog.write(this, "compositor.start driver=$driverId")
@@ -3685,8 +3686,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val hz = listOfNotNull(requested, running).minOrNull() ?: 60f
         val mirrorCap = mirrorRefreshLimit().takeIf { it > 0 }?.toFloat() ?: Float.POSITIVE_INFINITY
         val capped = minOf(hz, PerfMode.peakRefreshCap(this), mirrorCap)
-        return if (capped > 1f) capped else 60f
+        return minOf(capped, venusRefreshCap())
     }
+
+    private fun venusRefreshCap(): Float =
+        if (glassesScreen == null && !bottomOutputActive &&
+            com.droiddeck.launcher.session.VenusComponent.wanted(this)
+        ) 60f else Float.POSITIVE_INFINITY
 
     private fun hdrPrefMode(): String = SessionPrefs.prefMode(
         if (SessionState.running) SessionState.mode
@@ -6902,7 +6908,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun zeroCopyActive(): Boolean =
-        CompositorHost.isStarted && !SessionState.hdr && SessionPrefs.zeroCopy(this, SessionState.mode)
+        CompositorHost.isStarted && !SessionState.hdr &&
+            !com.droiddeck.launcher.session.VenusComponent.wanted(this) &&
+            SessionPrefs.zeroCopy(this, SessionState.mode)
 
     private fun bitmapHasPicture(bitmap: android.graphics.Bitmap): Boolean {
         val w = bitmap.width

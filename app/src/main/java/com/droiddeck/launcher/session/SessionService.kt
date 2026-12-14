@@ -1334,6 +1334,12 @@ class SessionService : Service() {
             }
             guest.add("DD_OPEN_DRIVER=1")
             LinuxRuntime.gpuStandIn(this)?.takeIf { it == LinuxRuntime.MALI_DEVICE }?.let { guest.add("DD_DRM_STANDIN=$it") }
+        } else if (venus) {
+            if (!SessionPrefs.steamGpuCompositing(this)) {
+                guest.add("DD_STEAM_VENUS_SOFTWARE_CEF=1")
+                Log.i(TAG, "steam: software CEF web helper for Mali Venus")
+            }
+            guest.add("DXVK_STATE_CACHE=1")
         }
         val tuOverride = tuDebugOverride()
         val tuDriver = sysmemDriver(linuxDriverId)

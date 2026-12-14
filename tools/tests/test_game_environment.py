@@ -2932,6 +2932,32 @@ class GameEnvironmentTest(unittest.TestCase):
                 self.assertIsNone(MODULE["mono_code_tracking"](exe, env))
                 self.assertEqual(env, before)
 
+    def test_dotnet_framework_and_xna_games_keep_fex_tso_and_code_tracking(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            xna = Path(tmp) / "Terraria"
+            xna.mkdir()
+            exe = xna / "Terraria.exe"
+            # Minimal PE32 header with non-zero COM/CLR descriptor at directory index 14 (offset 24 + 96 + 14*8 = 232).
+            pe = bytearray(512)
+            pe[0:2] = b"MZ"
+            pe[0x3C:0x40] = (0x80).to_bytes(4, "little")
+            pe[0x80:0x84] = b"PE\0\0"
+            pe[0x80 + 24:0x80 + 26] = (0x10B).to_bytes(2, "little")
+            com = 0x80 + 24 + 96 + 14 * 8
+            pe[com:com + 4] = (0x2000).to_bytes(4, "little")
+            pe[com + 4:com + 8] = (0x48).to_bytes(4, "little")
+            exe.write_bytes(bytes(pe))
+            (xna / "Microsoft.Xna.Framework.dll").touch()
+
+            fixes, extra, notes = MODULE["engine_fixes"](str(exe), [], "105600")
+            self.assertEqual(fixes, MODULE["DOTNET_FEX"])
+            self.assertEqual(extra, [])
+            self.assertEqual(notes, [".NET runtime: FEX with full TSO"])
+
+            env = {"FEX_SMCCHECKS": "none"}
+            self.assertTrue(MODULE["mono_code_tracking"](str(exe), env))
+            self.assertEqual(env["FEX_SMCCHECKS"], "mtrack")
+
     def test_a_new_fix_only_needs_registering(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "Game.exe").touch()
