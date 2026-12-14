@@ -3454,8 +3454,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val on = SessionState.hdrCapable && SessionPrefs.hdr(this, mode)
             SessionState.hdr = on
             WaylandCompositor.nativeSetHdrOutput(on)
-            val allowZeroCopy = !com.droiddeck.launcher.session.VenusComponent.wanted(this)
-            WaylandCompositor.nativeSetZeroCopy(on || allowZeroCopy && SessionPrefs.zeroCopy(this, mode) && composedOutputFree())
+            WaylandCompositor.nativeSetZeroCopy(on || SessionPrefs.zeroCopy(this, mode) && composedOutputFree())
+            if (!on && com.droiddeck.launcher.session.VenusComponent.wanted(this)) {
+                WaylandCompositor.nativeSetZeroCopy(false)
+            }
             Log.i(TAG, "hdr: " + (if (on) "on" else "off") + " for this $mode session")
         }
         com.droiddeck.launcher.gpu.DriverSetupLog.write(this, "compositor.start driver=$driverId")
@@ -6908,9 +6910,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun zeroCopyActive(): Boolean =
-        CompositorHost.isStarted && !SessionState.hdr &&
-            !com.droiddeck.launcher.session.VenusComponent.wanted(this) &&
-            SessionPrefs.zeroCopy(this, SessionState.mode)
+        CompositorHost.isStarted && !SessionState.hdr && SessionPrefs.zeroCopy(this, SessionState.mode) &&
+            !com.droiddeck.launcher.session.VenusComponent.wanted(this)
 
     private fun bitmapHasPicture(bitmap: android.graphics.Bitmap): Boolean {
         val w = bitmap.width
