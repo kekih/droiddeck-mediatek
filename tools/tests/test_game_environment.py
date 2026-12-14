@@ -1282,6 +1282,7 @@ class GameEnvironmentTest(unittest.TestCase):
                 "directaudio_settings": lambda env: env,
                 "render_path_defaults": lambda *args: None,
                 "bridge_feature_level": lambda env: None,
+                "mali_stutter_defaults": lambda env: None,
                 "force_ssbs": lambda command, env: env,
                 "game_cores": lambda env: None,
                 "cpu_topology": lambda env, command: None,
@@ -1764,6 +1765,24 @@ class GameEnvironmentTest(unittest.TestCase):
             before = dict(env)
             self.assertIsNone(MODULE["bridge_feature_level"](env))
             self.assertEqual(env, before)
+
+    def test_mali_stutter_defaults_apply_only_to_mali_and_keep_overrides(self):
+        bridge = {"DD_VKBRIDGE": "1", "DXVK_NUM_COMPILER_THREADS": "4"}
+        note = MODULE["mali_stutter_defaults"](bridge)
+        self.assertIn("DXVK_ASYNC", note)
+        self.assertEqual(bridge["DXVK_ASYNC"], "1")
+        self.assertEqual(bridge["DXVK_GPLASYNCCACHE"], "1")
+        self.assertEqual(bridge["DXVK_STATE_CACHE"], "1")
+        self.assertEqual(bridge["DXVK_NUM_COMPILER_THREADS"], "4")
+        self.assertEqual(bridge["MESA_DISK_CACHE_MAX_SIZE"], "1G")
+
+        panvk = {"DD_OPEN_DRIVER": "1", "DD_DRM_STANDIN": "panfrost-mali-kbase"}
+        self.assertIsNotNone(MODULE["mali_stutter_defaults"](panvk))
+        self.assertEqual(panvk["DXVK_ASYNC"], "1")
+
+        adreno = {"DD_OPEN_DRIVER": "1", "DD_DRM_STANDIN": "adreno"}
+        self.assertIsNone(MODULE["mali_stutter_defaults"](adreno))
+        self.assertNotIn("DXVK_ASYNC", adreno)
 
     def test_profile_precedence_and_unset(self):
         env = {"KEEP": "inherited", "REMOVE": "inherited", "CUSTOM": "launch option"}

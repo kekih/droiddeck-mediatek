@@ -1456,7 +1456,12 @@ object SessionPrefs {
     }
 
     @JvmStatic
-    fun vkBridgeSafe(context: Context): Boolean = prefs(context).getBoolean("vkBridgeSafe", true)
+    fun vkBridgeSafe(context: Context): Boolean {
+        val p = prefs(context)
+        if (p.contains("vkBridgeSafe")) return p.getBoolean("vkBridgeSafe", true)
+        // Mali-G615 r44p1 fixes Arm erratum 3809538; default to performance mode so passed probes stay native.
+        return com.droiddeck.launcher.gpu.GpuInfo.detect().family != com.droiddeck.launcher.gpu.GpuInfo.Family.MALI_G615
+    }
 
     fun setVkBridgeSafe(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("vkBridgeSafe", on).apply()
