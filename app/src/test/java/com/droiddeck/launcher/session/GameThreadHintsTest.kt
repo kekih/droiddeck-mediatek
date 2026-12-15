@@ -41,4 +41,12 @@ class GameThreadHintsTest {
         assertFalse(GameThreadHints.holdsPace(105.0, 120.0))
         assertFalse(GameThreadHints.holdsPace(3.0, 120.0))
     }
+
+    @Test fun `mediatek full-rate pacing and multi-thread pick keep boost at low fps`() {
+        assertTrue(GameThreadHints.holdsPace(59.0, 60.0, fullRateOnly = true))
+        assertFalse(GameThreadHints.holdsPace(30.0, 60.0, fullRateOnly = true))
+        assertFalse(GameThreadHints.holdsPace(20.0, 60.0, fullRateOnly = true))
+        val busy = mapOf(1 to 0.30, 2 to 0.45, 3 to 0.50, 4 to 0.28, 5 to 0.10)
+        assertEquals(setOf(1, 2, 3, 4), GameThreadHints.pick(emptySet(), busy, enter = 0.25, maxThreads = 4))
+    }
 }

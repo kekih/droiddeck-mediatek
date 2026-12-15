@@ -144,31 +144,38 @@ def is_pe64(path):
     return header[:4] == b"PE\0\0" and header[4:6] == (0x8664).to_bytes(2, "little")
 
 
-def is_dotnet_pe(path):
-    """True when the PE optional header's COM descriptor directory (CLR runtime header) is non-empty."""
+def dotnet_pe_bits(path):
+    """32 or 64 when the PE optional header's COM descriptor directory (CLR runtime header) is non-empty."""
     try:
         with open(path, "rb") as exe:
             head = exe.read(64)
             if len(head) < 64 or head[:2] != b"MZ":
-                return False
+                return None
             pe = int.from_bytes(head[0x3C:0x40], "little")
             exe.seek(pe)
             opt = exe.read(256)
     except OSError:
-        return False
+        return None
     if len(opt) < 26 or opt[:4] != b"PE\0\0":
-        return False
+        return None
     magic = int.from_bytes(opt[24:26], "little")
     # PE32 (0x10B) data directories start at +96 bytes into optional header; PE32+ (0x20B) at +112.
     dir_start = 24 + (96 if magic == 0x10B else 112 if magic == 0x20B else 0)
     if dir_start <= 24:
-        return False
+        return None
     com_entry = dir_start + 14 * 8
     if len(opt) < com_entry + 8:
-        return False
+        return None
     rva = int.from_bytes(opt[com_entry:com_entry + 4], "little")
     size = int.from_bytes(opt[com_entry + 4:com_entry + 8], "little")
-    return rva != 0 and size >= 8
+    if rva == 0 or size < 8:
+        return None
+    return 32 if magic == 0x10B else 64
+
+
+def is_dotnet_pe(path):
+    """True when the PE optional header's COM descriptor directory (CLR runtime header) is non-empty."""
+    return dotnet_pe_bits(path) is not None
 
 
 def openssl_candidates(exe):
@@ -1141,6 +1148,40 @@ def mali_stutter_defaults(env):
     if not added:
         return None
     return "Mali shader cache defaults: " + ", ".join(added)
+
+
+def dotnet_stability_defaults(command, env, game_config=None):
+    if len(command) <= 2 or command[1] != "waitforexitandrun":
+        return None
+    exe = store_game_exe(command[2])
+    bits = dotnet_pe_bits(exe) if os.path.isabs(exe) else None
+    if bits is None:
+        return None
+    notes = []
+    game_config = game_config or {}
+    # PERFORMANCE_TSO sets FEX_MULTIBLOCK=1, which can destabilize .NET JIT/GC thread suspension.
+    if env.get("FEX_MULTIBLOCK") == "1" and "FEX_MULTIBLOCK" not in game_config:
+        env["FEX_MULTIBLOCK"] = "0"
+        notes.append("FEX_MULTIBLOCK=0")
+    mali = (
+        env.get("DD_VKBRIDGE") == "1"
+        or env.get("DD_VENUS") == "1"
+        or (env.get("DD_OPEN_DRIVER") == "1" and "mali" in env.get("DD_DRM_STANDIN", ""))
+    )
+    if bits == 32 and mali and not env.get("DXVK_CONFIG_FILE"):
+        own = env.get("DXVK_CONFIG", "").strip().rstrip(";").strip()
+        additions = []
+        if not re.search(r"(?:^|;)\s*d3d9\.maxFrameLatency\s*=", own):
+            additions.append("d3d9.maxFrameLatency = 1")
+        if not re.search(r"(?:^|;)\s*d3d9\.textureMemory\s*=", own):
+            additions.append("d3d9.textureMemory = 512")
+        if additions:
+            joined = "; ".join(additions)
+            env["DXVK_CONFIG"] = own + "; " + joined if own else joined
+            notes.append(joined)
+    if not notes:
+        return None
+    return ".NET stability defaults: " + ", ".join(notes)
 
 
 def sync_config(config, app_id):
@@ -2578,6 +2619,9 @@ def main():
     if note:
         print("droiddeck-game-env: " + note, file=sys.stderr)
     note = mali_stutter_defaults(env)
+    if note:
+        print("droiddeck-game-env: " + note, file=sys.stderr)
+    note = dotnet_stability_defaults(command, env, (config.get("games", {}).get(app_id, {}) or {}) if app_id else {})
     if note:
         print("droiddeck-game-env: " + note, file=sys.stderr)
     env = force_ssbs(command, env)

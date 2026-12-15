@@ -19,14 +19,17 @@ object GameThreadHints {
     private const val REPORT_MS = 50L
     private const val SCAN_EVERY = 20
     private const val ENTER = 0.6
+    private const val MT_ENTER = 0.25
     private const val LEAVE = 0.15
     private const val MAX_THREADS = 2
+    private const val MT_MAX_THREADS = 4
     private const val TOP_PROCESSES = 3
     private const val PACE_WINDOW_S = 3
     private const val PACE_LEAVE_S = 10
     private const val PACE_TOLERANCE = 0.08
 
     private val NOT_GAMES = setOf("steam", "steamwebhelper")
+    private val SELF_SKIP = setOf("game-thread-hin")
     private val SOCS = setOf("CQ8725S", "SM8750", "SM8750P", "MT6878")
 
     private var worker: Thread? = null
@@ -34,12 +37,14 @@ object GameThreadHints {
     @Synchronized
     fun start(context: Context): String {
         if (!SessionPrefs.gameThreadHints(context)) return "game thread hints: off"
-        if (Build.VERSION.SDK_INT < 31 || !supported(SocNames.model())) return "game thread hints: unsupported SoC"
+        val soc = SocNames.model()
+        if (Build.VERSION.SDK_INT < 31 || !supported(soc)) return "game thread hints: unsupported SoC"
         val hm = context.getSystemService(PerformanceHintManager::class.java)
             ?: return "game thread hints: no PerformanceHintManager"
         val pm = context.getSystemService(PowerManager::class.java)
+        val mediaTek = SocNames.normalizedModel(soc).startsWith("MT")
         worker?.interrupt()
-        worker = Thread({ run(hm, pm) }, "game-thread-hints").apply { isDaemon = true; start() }
+        worker = Thread({ run(hm, pm, mediaTek) }, "game-thread-hints").apply { isDaemon = true; start() }
         return "game thread hints: watching"
     }
 
@@ -49,30 +54,32 @@ object GameThreadHints {
         worker = null
     }
 
-    private fun run(hm: PerformanceHintManager, pm: PowerManager) {
+    private fun run(hm: PerformanceHintManager, pm: PowerManager, mediaTek: Boolean = false) {
         val scanner = Scanner()
         var session: PerformanceHintManager.Session? = null
         var boosted = emptySet<Int>()
         val frames = ArrayDeque<Long>()
         var pacedFor = 0
         var tick = 0
+        val enter = if (mediaTek) MT_ENTER else ENTER
+        val maxThreads = if (mediaTek) MT_MAX_THREADS else MAX_THREADS
         try {
             while (!Thread.currentThread().isInterrupted) {
                 if (tick++ % SCAN_EVERY == 0) {
-                    val busy = scanner.sample()
+                    val busy = scanner.sample(includeSelf = mediaTek, allowSteam = mediaTek)
                     frames.addLast(WaylandCompositor.gameFrameCount())
                     if (frames.size > PACE_WINDOW_S + 1) frames.removeFirst()
                     val fps = (frames.last() - frames.first()).toDouble() / (frames.size - 1).coerceAtLeast(1)
-                    val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, SessionState.refreshHz.toDouble())
+                    val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, SessionState.refreshHz.toDouble(), fullRateOnly = mediaTek)
                     pacedFor = if (paced) pacedFor + 1 else 0
                     val spare = pm.isPowerSaveMode || pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL
                     val next = when {
                         spare || pacedFor >= PACE_LEAVE_S -> emptySet()
-                        paced -> pick(boosted, busy.filterKeys { it in boosted })
-                        else -> pick(boosted, busy)
+                        paced -> pick(boosted, busy.filterKeys { it in boosted }, enter = enter, maxThreads = maxThreads)
+                        else -> pick(boosted, busy, enter = enter, maxThreads = maxThreads)
                     }
                     if (next != boosted) {
-                        session = update(hm, session, next)
+                        session = update(hm, session, next, mediaTek)
                         boosted = if (session == null) emptySet() else next
                         Log.i(TAG, (if (session == null && next.isNotEmpty()) "no session for " else "boosting ") +
                             next.joinToString { "${readName("/proc/$it/comm")}/$it ${((busy[it] ?: 0.0) * 100).toInt()}%" }.ifEmpty { "nothing" } +
@@ -90,27 +97,35 @@ object GameThreadHints {
         }
     }
 
-    private fun update(hm: PerformanceHintManager, session: PerformanceHintManager.Session?, tids: Set<Int>): PerformanceHintManager.Session? {
+    private fun update(hm: PerformanceHintManager, session: PerformanceHintManager.Session?, tids: Set<Int>, fallbackOwn: Boolean = false): PerformanceHintManager.Session? {
         session?.close()
         if (tids.isEmpty()) return null
         return try {
             hm.createHintSession(tids.toIntArray(), TARGET_NS)
         } catch (t: RuntimeException) {
-            Log.w(TAG, "createHintSession", t)
-            null
+            // Android may reject foreign guest UID/PID tids from createHintSession; keep boosting app compositor/driver threads.
+            val own = if (fallbackOwn) tids.filter { File("/proc/self/task/$it").exists() }.toIntArray() else IntArray(0)
+            if (own.isNotEmpty() && own.size < tids.size) {
+                runCatching { hm.createHintSession(own, TARGET_NS) }.getOrNull()
+            } else {
+                Log.w(TAG, "createHintSession", t)
+                null
+            }
         }
     }
 
     internal fun supported(soc: String): Boolean = SocNames.normalizedModel(soc) in SOCS
 
-    internal fun holdsPace(fps: Double, refreshHz: Double): Boolean =
-        fps >= 10 && refreshHz > 0 && (1..4).any { k -> abs(fps - refreshHz / k) < PACE_TOLERANCE * refreshHz / k }
+    internal fun holdsPace(fps: Double, refreshHz: Double, fullRateOnly: Boolean = false): Boolean =
+        fps >= 10 && refreshHz > 0 && (if (fullRateOnly) 1..1 else 1..4).any { k ->
+            abs(fps - refreshHz / k) < PACE_TOLERANCE * refreshHz / k
+        }
 
-    internal fun pick(boosted: Set<Int>, busy: Map<Int, Double>): Set<Int> =
+    internal fun pick(boosted: Set<Int>, busy: Map<Int, Double>, enter: Double = ENTER, maxThreads: Int = MAX_THREADS): Set<Int> =
         busy.entries
-            .filter { (tid, share) -> share >= if (tid in boosted) LEAVE else ENTER }
+            .filter { (tid, share) -> share >= if (tid in boosted) LEAVE else enter }
             .sortedWith(compareByDescending<Map.Entry<Int, Double>> { it.key in boosted }.thenByDescending { it.value })
-            .take(MAX_THREADS)
+            .take(maxThreads)
             .map { it.key }
             .toSet()
 
@@ -124,7 +139,7 @@ object GameThreadHints {
         private var lastThread = HashMap<Int, Long>()
         private var lastBusy = HashMap<Int, Double>()
 
-        fun sample(): Map<Int, Double> {
+        fun sample(includeSelf: Boolean = false, allowSteam: Boolean = false): Map<Int, Double> {
             val now = System.nanoTime()
             val seconds = (now - lastNs) / 1e9
             lastNs = now
@@ -135,11 +150,11 @@ object GameThreadHints {
             }
             val top = process.entries
                 .map { (pid, ticks) -> pid to ticks - (lastProcess[pid] ?: ticks) }
-                .filter { (pid, delta) -> delta > 0 && pid != self }
+                .filter { (pid, delta) -> delta > 0 && (includeSelf || pid != self) }
                 .sortedByDescending { it.second }
                 .asSequence()
-                .filter { (pid, _) -> readName("/proc/$pid/comm") !in NOT_GAMES }
-                .take(TOP_PROCESSES)
+                .filter { (pid, _) -> allowSteam || readName("/proc/$pid/comm") !in NOT_GAMES }
+                .take(if (includeSelf) TOP_PROCESSES + 1 else TOP_PROCESSES)
                 .toList()
             lastProcess = process
             val thread = HashMap<Int, Long>()
@@ -147,6 +162,7 @@ object GameThreadHints {
             for ((pid, _) in top) {
                 File("/proc/$pid/task").list()?.forEach { entry ->
                     val tid = entry.toIntOrNull() ?: return@forEach
+                    if (pid == self && readName("/proc/$pid/task/$tid/comm") in SELF_SKIP) return@forEach
                     val ticks = cpuTicks("/proc/$pid/task/$tid/stat") ?: return@forEach
                     thread[tid] = ticks
                     lastThread[tid]?.let { before -> busy[tid] = ((ticks - before) / hz / seconds + (lastBusy[tid] ?: 0.0)) / 2 }

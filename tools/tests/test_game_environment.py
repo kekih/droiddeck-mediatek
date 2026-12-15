@@ -1283,6 +1283,7 @@ class GameEnvironmentTest(unittest.TestCase):
                 "render_path_defaults": lambda *args: None,
                 "bridge_feature_level": lambda env: None,
                 "mali_stutter_defaults": lambda env: None,
+                "dotnet_stability_defaults": lambda *args: None,
                 "force_ssbs": lambda command, env: env,
                 "game_cores": lambda env: None,
                 "cpu_topology": lambda env, command: None,
@@ -2976,6 +2977,19 @@ class GameEnvironmentTest(unittest.TestCase):
             env = {"FEX_SMCCHECKS": "none"}
             self.assertTrue(MODULE["mono_code_tracking"](str(exe), env))
             self.assertEqual(env["FEX_SMCCHECKS"], "mtrack")
+
+            mali_env = {"FEX_MULTIBLOCK": "1", "DD_VKBRIDGE": "1"}
+            note = MODULE["dotnet_stability_defaults"](["proton", "waitforexitandrun", str(exe)], mali_env, {})
+            self.assertIn("FEX_MULTIBLOCK=0", note)
+            self.assertEqual(mali_env["FEX_MULTIBLOCK"], "0")
+            self.assertIn("d3d9.textureMemory = 512", mali_env["DXVK_CONFIG"])
+            self.assertIn("d3d9.maxFrameLatency = 1", mali_env["DXVK_CONFIG"])
+
+            kept = {"FEX_MULTIBLOCK": "1", "DD_VKBRIDGE": "1"}
+            self.assertIsNone(MODULE["dotnet_stability_defaults"](
+                ["proton", "waitforexitandrun", str(exe)], kept, {"FEX_MULTIBLOCK": "1"}
+            ))
+            self.assertEqual(kept["FEX_MULTIBLOCK"], "1")
 
     def test_a_new_fix_only_needs_registering(self):
         with tempfile.TemporaryDirectory() as tmp:

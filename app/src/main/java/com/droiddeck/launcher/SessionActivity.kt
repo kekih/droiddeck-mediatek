@@ -3455,7 +3455,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionState.hdr = on
             WaylandCompositor.nativeSetHdrOutput(on)
             WaylandCompositor.nativeSetZeroCopy(on || SessionPrefs.zeroCopy(this, mode) && composedOutputFree())
-            if (!on && com.droiddeck.launcher.session.VenusComponent.wanted(this)) {
+            if (!on && maliLayerCopyBlocked()) {
                 WaylandCompositor.nativeSetZeroCopy(false)
             }
             Log.i(TAG, "hdr: " + (if (on) "on" else "off") + " for this $mode session")
@@ -3688,13 +3688,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val hz = listOfNotNull(requested, running).minOrNull() ?: 60f
         val mirrorCap = mirrorRefreshLimit().takeIf { it > 0 }?.toFloat() ?: Float.POSITIVE_INFINITY
         val capped = minOf(hz, PerfMode.peakRefreshCap(this), mirrorCap)
-        return minOf(capped, venusRefreshCap())
+        return minOf(capped, maliRefreshCap())
     }
 
-    private fun venusRefreshCap(): Float =
-        if (glassesScreen == null && !bottomOutputActive &&
-            com.droiddeck.launcher.session.VenusComponent.wanted(this)
-        ) 60f else Float.POSITIVE_INFINITY
+    // MediaTek MT6878 panels thrash between 144/90/60 Hz and double compositor wakeups above 60 Hz unless FrameGen needs > 60 Hz.
+    private fun maliRefreshCap(): Float {
+        if (glassesScreen != null || bottomOutputActive || !com.droiddeck.launcher.core.DeviceSupport.mali()) {
+            return Float.POSITIVE_INFINITY
+        }
+        if (com.droiddeck.launcher.session.VenusComponent.wanted(this)) return 60f
+        val fg = appliedFrameGenMode ?: com.droiddeck.launcher.gpu.FrameGen.mode(this)
+        if (fg.engine != com.droiddeck.launcher.gpu.FrameGen.ENGINE_OFF) return Float.POSITIVE_INFINITY
+        val limit = outputFpsLimit()
+        return if (limit > 60) limit.toFloat() else 60f
+    }
 
     private fun hdrPrefMode(): String = SessionPrefs.prefMode(
         if (SessionState.running) SessionState.mode
@@ -6911,7 +6918,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun zeroCopyActive(): Boolean =
         CompositorHost.isStarted && !SessionState.hdr && SessionPrefs.zeroCopy(this, SessionState.mode) &&
-            !com.droiddeck.launcher.session.VenusComponent.wanted(this)
+            !maliLayerCopyBlocked()
+
+    private fun maliLayerCopyBlocked(): Boolean =
+        com.droiddeck.launcher.core.DeviceSupport.mali() &&
+            (com.droiddeck.launcher.session.VenusComponent.wanted(this) ||
+                com.droiddeck.launcher.core.DeviceSupport.vkBridge(this) ||
+                !com.droiddeck.launcher.gpu.LinuxVulkanDriverManager(this)
+                    .rendersToDisplayBuffers(SessionPrefs.linuxDriver(this)))
 
     private fun bitmapHasPicture(bitmap: android.graphics.Bitmap): Boolean {
         val w = bitmap.width
