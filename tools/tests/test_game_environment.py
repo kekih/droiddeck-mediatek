@@ -2985,11 +2985,13 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertIn("d3d9.textureMemory = 512", mali_env["DXVK_CONFIG"])
             self.assertIn("d3d9.maxFrameLatency = 1", mali_env["DXVK_CONFIG"])
 
-            kept = {"FEX_MULTIBLOCK": "1", "DD_VKBRIDGE": "1"}
+            kept = {"FEX_MULTIBLOCK": "1", "DD_VKBRIDGE": "1",
+                    "DXVK_CONFIG": "d3d9.maxFrameLatency = 2; d3d9.textureMemory = 256"}
             self.assertIsNone(MODULE["dotnet_stability_defaults"](
                 ["proton", "waitforexitandrun", str(exe)], kept, {"FEX_MULTIBLOCK": "1"}
             ))
             self.assertEqual(kept["FEX_MULTIBLOCK"], "1")
+            self.assertEqual(kept["DXVK_CONFIG"], "d3d9.maxFrameLatency = 2; d3d9.textureMemory = 256")
 
     def test_a_new_fix_only_needs_registering(self):
         with tempfile.TemporaryDirectory() as tmp:
